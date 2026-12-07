@@ -1,4 +1,4 @@
-import random
+# import random
 from django.db import transaction
 from django.db.models import ProtectedError, Avg
 from django.utils import timezone
@@ -10,6 +10,8 @@ from authentication.permissions import IsAdmin, IsInterviewee
 from .models import Topic, Question, InterviewSession, Answer, SessionStatus
 from .serializer import TopicSerializer, QuestionSerializer,SessionCreateSerializer, SessionSerializer, SessionDetailSerializer,AnswerSerializer, AnswerSubmitSerializer
 from .scoring import evaluate_answer
+from .services.question_picker import pick_questions
+
 
 
 # ---------------------------------------------------------------- topics
@@ -157,7 +159,6 @@ class QuestionDetailView(APIView):
 
 
 # -------------------------------------------------------------- sessions
-
 class SessionListCreateView(APIView):
 
     def get_permissions(self):
@@ -184,26 +185,82 @@ class SessionListCreateView(APIView):
             data = serializer.validated_data
             num_questions = data.get('num_questions', 5)
 
-            question_ids = list(
-                Question.objects.filter(
-                    topic=data['topic'],
-                    interview_type=data['interview_type'],
-                    difficulty=data['difficulty'],
-                ).values_list('id', flat=True)
+            # bank questions this user hasn't seen, topped up by Gemini if short
+            questions = pick_questions(
+                request.user,
+                data['interview_type'],
+                data['difficulty'],
+                data.get('topic'),
+                num_questions,
             )
 
-            # never ask for more questions than the bank has
-            chosen = random.sample(question_ids, min(num_questions, len(question_ids)))
+            if not questions:
+                return Response(
+                    {"detail": "No questions available right now. Please try again later."},
+                    status=503,
+                )
+
+            if len(questions) < num_questions:
+               return Response({"detail": f"Only {len(questions)} questions available."},status=400,)
 
             with transaction.atomic():
                 session = serializer.save(user=request.user)
                 Answer.objects.bulk_create(
-                    [Answer(session=session, question_id=qid) for qid in chosen]
+                    [Answer(session=session, question=q) for q in questions]
                 )
 
-            return Response(SessionDetailSerializer(session).data, status=201)
+            response_data = SessionDetailSerializer(session).data
+            response_data['requested'] = num_questions
+            response_data['returned'] = len(questions)
+            return Response(response_data, status=201)
 
         return Response(serializer.errors, status=400)
+# class SessionListCreateView(APIView):
+
+#     def get_permissions(self):
+#         # admin and interviewee can list, only interviewee can start a session
+#         if self.request.method == 'POST':
+#             return [IsInterviewee()]
+#         return [(IsInterviewee | IsAdmin)()]
+
+#     def get(self, request, *args, **kwargs):
+#         sessions = InterviewSession.objects.select_related('topic', 'user')
+
+#         # interviewees see only their own sessions, admins see all
+#         if request.user.role != Role.ADMIN:
+#             sessions = sessions.filter(user=request.user)
+
+#         serializer = SessionSerializer(sessions, many=True)
+#         return Response(serializer.data, status=200)
+
+#     def post(self, request, *args, **kwargs):
+#         serializer = SessionCreateSerializer(data=request.data)
+
+#         if serializer.is_valid():
+
+#             data = serializer.validated_data
+#             num_questions = data.get('num_questions', 5)
+
+#             question_ids = list(
+#                 Question.objects.filter(
+#                     topic=data['topic'],
+#                     interview_type=data['interview_type'],
+#                     difficulty=data['difficulty'],
+#                 ).values_list('id', flat=True)
+#             )
+
+#             # never ask for more questions than the bank has
+#             chosen = random.sample(question_ids, min(num_questions, len(question_ids)))
+
+#             with transaction.atomic():
+#                 session = serializer.save(user=request.user)
+#                 Answer.objects.bulk_create(
+#                     [Answer(session=session, question_id=qid) for qid in chosen]
+#                 )
+
+#             return Response(SessionDetailSerializer(session).data, status=201)
+
+#         return Response(serializer.errors, status=400)
 
 
 class SessionDetailView(APIView):

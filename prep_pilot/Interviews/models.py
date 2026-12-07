@@ -2,6 +2,13 @@ from django.conf import settings
 from django.db import models
 import uuid
 from django.core.exceptions import ValidationError
+import hashlib
+
+def normalize(t):
+    return " ".join(t.lower().split()).rstrip("?.! ")
+
+def make_hash(t):
+    return hashlib.sha256(normalize(t).encode()).hexdigest()
 
 
 class InterviewType(models.TextChoices):
@@ -45,6 +52,14 @@ class Question(models.Model):
         limit_choices_to={'role': 'admin'}
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    #   added later during llm part
+    text_hash = models.CharField(max_length=64, unique=True, null=True, blank=True, editable=False)
+    source = models.CharField(max_length=10, default="admin")  # "admin" or "ai"
+
+    def save(self, *args, **kwargs):
+        self.text_hash = make_hash(self.text)
+        super().save(*args, **kwargs)
 
     def clean(self):
         super().clean()

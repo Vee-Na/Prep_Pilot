@@ -32,6 +32,12 @@ class QuestionSerializer(serializers.ModelSerializer):
 
 class SessionCreateSerializer(serializers.ModelSerializer):
     # Used when an interviewee starts a session.
+    topic = serializers.SlugRelatedField(          # ADDED
+        slug_field='name',
+        queryset=Topic.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     num_questions = serializers.IntegerField(
         write_only=True, default=5, min_value=1, max_value=20
     )
@@ -39,6 +45,8 @@ class SessionCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = InterviewSession
         fields = ['topic', 'interview_type', 'difficulty', 'num_questions']
+
+    # validate() and create() stay exactly as they are
 
     def validate(self, attrs):
         # CHANGED: whole method
